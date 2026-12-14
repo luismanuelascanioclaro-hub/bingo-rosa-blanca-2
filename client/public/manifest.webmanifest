@@ -1,0 +1,26 @@
+{
+  "name": "BINGO Rosa Blanca — Multijugador",
+  "short_name": "Bingo Rosa",
+  "description": "Juego oficial de BINGO Rosa Blanca (La Playa de Belén) para Android, iPhone y PC con cartones numerados, QR, PDF y Super Bingo.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

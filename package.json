@@ -1,0 +1,13 @@
+{
+  "name": "bingo-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Juego de Bingo multijugador en línea (móvil y PC) con hasta 10 cartones por jugador y sorteo manual/automático.",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  }
+}

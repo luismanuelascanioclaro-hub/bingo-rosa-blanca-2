@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0c16">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>SchulteGrid Pro Mobile - Visión Periférica & Agilidad Mental</title>
+  <meta name="description" content="Entrena tu mente y visión periférica con SchulteGrid Pro para Android.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Header & Navbar -->
+  <header>
+    <div class="logo">
+      <span>⚡</span> SchulteGrid Pro
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <button id="btn-music-toggle" class="btn-icon" title="Música de fondo Activar/Desactivar">
+        🎵 Off
+      </button>
+      <div class="user-badge">
+        <span id="user-badge" class="badge badge-free">FREE</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Game Mode Navigation Tabs Bar -->
+  <nav class="game-tabs-wrapper">
+    <div class="game-tabs" id="game-tabs">
+      <button class="game-tab active" data-game="schulte">👁️ Schulte</button>
+      <button class="game-tab" data-game="pairs">🎴 Parejas</button>
+      <button class="game-tab" data-game="pathfinder">🧩 Trazado Rutas</button>
+      <button class="game-tab" data-game="memory">🧠 Memoria</button>
+      <button class="game-tab" data-game="math">⚡ Reacción Math</button>
+      <button class="game-tab" data-game="sudoku">🔢 Sudoku</button>
+      <button class="game-tab" data-game="tictactoe">❌⭕ Triqui</button>
+      <button class="game-tab" data-game="minesweeper">💣 Buscaminas</button>
+    </div>
+  </nav>
+
+  <!-- Level Pills Selector -->
+  <div class="level-selector-wrapper">
+    <div class="level-pills" id="level-pills">
+      <!-- Inyectado dinámicamente -->
+    </div>
+  </div>
+
+  <!-- Dashboard Panel -->
+  <main>
+    <section class="dashboard">
+      <div class="dash-card">
+        <div class="dash-title">Nivel Actual</div>
+        <div class="dash-value" id="current-level-title">Nivel 1 (3x3)</div>
+      </div>
+      <div class="dash-card">
+        <div class="dash-title">Tiempo Restante</div>
+        <div class="dash-value timer-value" id="timer-display">12.0s</div>
+      </div>
+      <div class="dash-card">
+        <div class="dash-title" id="target-label">Buscar Número</div>
+        <div class="dash-value target-value" id="target-display">1</div>
+      </div>
+    </section>
+
+    <!-- Minigame Canvas Container Area -->
+    <section class="grid-container-wrapper">
+      <!-- 1. Schulte Grid -->
+      <div id="schulte-grid" class="schulte-grid grid-3x3"></div>
+
+      <!-- 2. Pairs Memory Grid -->
+      <div id="pairs-grid" class="schulte-grid game-arena-hidden"></div>
+
+      <!-- 3. Pathfinder Canvas / Grid -->
+      <div id="pathfinder-grid" class="schulte-grid game-arena-hidden"></div>
+
+      <!-- 4. Memory Sequence Grid -->
+      <div id="memory-grid" class="schulte-grid game-arena-hidden"></div>
+
+      <!-- 5. Math Reaction Floating Arena -->
+      <div id="math-arena" class="math-arena game-arena-hidden">
+        <div id="math-question" class="math-question-box">2 + 3 = ?</div>
+        <div id="math-options" class="math-options-container"></div>
+      </div>
+
+      <!-- 6. Sudoku Grid & Numpad Arena -->
+      <div id="sudoku-arena" class="sudoku-arena game-arena-hidden">
+        <div id="sudoku-grid" class="sudoku-grid"></div>
+        <div id="sudoku-numpad" class="sudoku-numpad"></div>
+      </div>
+
+      <!-- 7. TicTacToe (Triqui) Grid -->
+      <div id="tictactoe-grid" class="schulte-grid game-arena-hidden"></div>
+
+      <!-- 8. Violent Minesweeper Arena -->
+      <div id="minesweeper-arena" class="minesweeper-arena game-arena-hidden">
+        <div class="minesweeper-toolbar">
+          <button id="btn-mine-dig" class="mine-mode-btn active" type="button">⛏️ Excavar</button>
+          <button id="btn-mine-flag" class="mine-mode-btn" type="button">🚩 Bandera</button>
+          <div id="mine-danger-meter" class="mine-danger-meter">☠️ RIESGO: BAJO</div>
+        </div>
+        <div id="minesweeper-grid" class="minesweeper-grid"></div>
+      </div>
+
+      <!-- Overlay de Estado de Juego General -->
+      <div id="grid-overlay" class="grid-overlay">
+        <h2 id="overlay-title" class="overlay-title">¿LISTO?</h2>
+        <p id="overlay-message" style="color: var(--text-muted);">Presiona Iniciar para comenzar</p>
+      </div>
+    </section>
+
+    <!-- Control Buttons -->
+    <section class="controls">
+      <button id="btn-start" class="btn btn-primary">▶ Iniciar Juego</button>
+      <button id="btn-reset" class="btn btn-secondary">🔄 Reset</button>
+    </section>
+  </main>
+
+  <!-- Shockwave Blast Overlay for Violent Minesweeper -->
+  <div id="blast-flash" class="blast-flash"></div>
+
+  <!-- Paywall Modal (Modelo Freemium) -->
+  <div id="paywall-modal" class="modal-backdrop overlay-hidden">
+    <div class="paywall-modal">
+      <button id="btn-close-paywall" class="modal-close">&times;</button>
+      <span class="premium-badge-large">👑 ACCESO PREMIUM</span>
+      <h2 class="modal-title">Desbloquea Schulte Pro</h2>
+      <p id="paywall-reason" class="modal-desc">Has completado los niveles gratuitos. Pasa al siguiente nivel de agilidad mental con los desafíos más exigentes.</p>
+      
+      <ul class="feature-list">
+        <li class="feature-item"><span class="check-icon">✓</span> Niveles 5 y 6: Cuadrículas 5x5 Descendentes (25 ➔ 1).</li>
+        <li class="feature-item"><span class="check-icon">✓</span> Niveles 7+: Modos avanzados Solo Pares / Impares.</li>
+        <li class="feature-item"><span class="check-icon">✓</span> Desafíos contrarreloj de 8 a 15 segundos.</li>
+        <li class="feature-item"><span class="check-icon">✓</span> Tabla de clasificación global (Leaderboard).</li>
+      </ul>
+
+      <button id="btn-subscribe" class="btn btn-gold" style="width: 100%;">⚡ Activar Premium Ahora ($4.99/mes)</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
