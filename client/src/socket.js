@@ -1,7 +1,7 @@
 import { io } from 'socket.io-client';
 
-const SERVER_URL_KEY = 'bingo_server_url_v1';
-export const DEFAULT_NATIVE_SERVER_URL = 'http://192.168.1.34:3001';
+const SERVER_URL_KEY = 'bingo_server_url_v2';
+export const DEFAULT_NATIVE_SERVER_URL = 'https://bingo-rosa-blanca.onrender.com';
 
 export function isNativeMobileApp() {
   if (typeof window === 'undefined') return false;

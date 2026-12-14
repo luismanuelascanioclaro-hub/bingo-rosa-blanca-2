@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Users, Play, LogIn, Layers, Sliders, Calendar, MessageCircle } from 'lucide-react';
+import { Users, Play, LogIn, Layers, Sliders, Calendar, MessageCircle, Lock, ShieldCheck } from 'lucide-react';
 import { PATTERNS } from '../utils/bingoHelpers';
+
+const ADMIN_SESSION_KEY = 'bingo_admin_key_v1';
 
 function getTodayIso() {
   const d = new Date();
@@ -12,9 +14,24 @@ export default function HomeView({
   baseOrigin = window.location.origin,
   onCreateRoom,
   onJoinRoom,
+  onVerifyAdmin,
   loading
 }) {
-  const [tab, setTab] = useState(initialRoomCode ? 'join' : 'create');
+  const savedAdminKey = (() => {
+    try {
+      return sessionStorage.getItem(ADMIN_SESSION_KEY) || '';
+    } catch {
+      return '';
+    }
+  })();
+
+  const [adminKey, setAdminKey] = useState(savedAdminKey);
+  const [isAdmin, setIsAdmin] = useState(Boolean(savedAdminKey));
+  const [showAdminPrompt, setShowAdminPrompt] = useState(false);
+  const [adminInput, setAdminInput] = useState('');
+  const [verifyingAdmin, setVerifyingAdmin] = useState(false);
+
+  const [tab, setTab] = useState('join');
   const [name, setName] = useState('');
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [cardCount, setCardCount] = useState(1);
@@ -26,13 +43,42 @@ export default function HomeView({
   const [drawMode, setDrawMode] = useState('manual');
   const [autoIntervalSec, setAutoIntervalSec] = useState(5);
 
+  const handleUnlockAdmin = async (e) => {
+    e.preventDefault();
+    if (!adminInput.trim() || !onVerifyAdmin) return;
+    setVerifyingAdmin(true);
+    const ok = await onVerifyAdmin(adminInput.trim());
+    setVerifyingAdmin(false);
+    if (ok) {
+      const cleaned = adminInput.trim();
+      setAdminKey(cleaned);
+      setIsAdmin(true);
+      setShowAdminPrompt(false);
+      setAdminInput('');
+      setTab('create');
+      try {
+        sessionStorage.setItem(ADMIN_SESSION_KEY, cleaned);
+      } catch {}
+    }
+  };
+
+  const handleLockAdmin = () => {
+    setAdminKey('');
+    setIsAdmin(false);
+    setTab('join');
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {}
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    if (tab === 'create') {
+    if (tab === 'create' && isAdmin) {
       onCreateRoom({
         name: name.trim(),
         cardCount,
+        adminKey,
         settings: {
           gameDate,
           maxPlayers,
@@ -95,33 +141,45 @@ export default function HomeView({
 
         {/* Main Card */}
         <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-5 shadow-2xl sm:p-6">
-          {/* Tabs */}
-          <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 p-1.5">
-            <button
-              type="button"
-              onClick={() => setTab('create')}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
-                tab === 'create'
-                  ? 'bg-amber-400 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Play className="h-4 w-4" />
-              Crear Sala
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('join')}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
-                tab === 'join'
-                  ? 'bg-amber-400 text-slate-950 shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LogIn className="h-4 w-4" />
-              Unirse a Sala
-            </button>
-          </div>
+          {/* Tabs: solo el Administrador ve "Crear Sala"; jugadores solo ven "Unirse a Sala" */}
+          {isAdmin ? (
+            <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 p-1.5">
+              <button
+                type="button"
+                onClick={() => setTab('create')}
+                className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
+                  tab === 'create'
+                    ? 'bg-amber-400 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Play className="h-4 w-4" />
+                Crear Sala
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('join')}
+                className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
+                  tab === 'join'
+                    ? 'bg-amber-400 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <LogIn className="h-4 w-4" />
+                Unirse a Sala
+              </button>
+            </div>
+          ) : (
+            <div className="mb-5 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-center">
+              <div className="flex items-center justify-center gap-2 text-sm font-extrabold text-amber-300">
+                <LogIn className="h-4 w-4" />
+                Unirse a una Partida de Bingo
+              </div>
+              <p className="mt-1 text-xs text-slate-300">
+                Ingresa la clave o código de sala autorizado por el Administrador.
+              </p>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Player Name */}
@@ -141,10 +199,10 @@ export default function HomeView({
             </div>
 
             {/* Room Code (Join only) */}
-            {tab === 'join' && (
+            {(tab === 'join' || !isAdmin) && (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Código de Sala
+                  Clave / Código de Acceso de Sala
                 </label>
                 <input
                   type="text"
@@ -187,8 +245,8 @@ export default function HomeView({
               </div>
             </div>
 
-            {/* Host Settings (Create only) */}
-            {tab === 'create' && (
+            {/* Host Settings (Create only - Admin verified) */}
+            {tab === 'create' && isAdmin && (
               <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
                   <Sliders className="h-3.5 w-3.5 text-amber-400" />
@@ -297,11 +355,72 @@ export default function HomeView({
             >
               {loading
                 ? 'Conectando...'
-                : tab === 'create'
+                : tab === 'create' && isAdmin
                 ? 'Crear Sala y Entrar al Lobby'
                 : 'Unirme a la Sala'}
             </button>
           </form>
+
+          {/* Acceso exclusivo Administrador para crear salas */}
+          <div className="mt-5 border-t border-slate-800 pt-4 text-center">
+            {isAdmin ? (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
+                  <ShieldCheck className="h-4 w-4" />
+                  Modo Administrador Activo
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLockAdmin}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold text-slate-300 hover:bg-slate-700"
+                >
+                  🔒 Cerrar Admin
+                </button>
+              </div>
+            ) : !showAdminPrompt ? (
+              <button
+                type="button"
+                onClick={() => setShowAdminPrompt(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-amber-300"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Acceso Administrador (Crear Sala)
+              </button>
+            ) : (
+              <form onSubmit={handleUnlockAdmin} className="space-y-2 text-left">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  🔐 Clave de Administrador
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    required
+                    placeholder="Ingresa clave de admin..."
+                    value={adminInput}
+                    onChange={(e) => setAdminInput(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={verifyingAdmin}
+                    className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-slate-950 hover:brightness-110 disabled:opacity-60"
+                  >
+                    {verifyingAdmin ? '...' : 'Entrar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAdminPrompt(false);
+                      setAdminInput('');
+                    }}
+                    className="rounded-xl border border-slate-700 px-2.5 py-2 text-xs font-bold text-slate-400 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       </div>
     </div>

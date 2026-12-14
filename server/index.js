@@ -25,6 +25,7 @@ const io = new Server(server, {
 });
 
 const roomManager = new RoomManager(io);
+const ADMIN_KEY = String(process.env.ADMIN_KEY || 'ROSABLANCA2026').trim();
 
 function getLocalLanIp() {
   const nets = os.networkInterfaces();
@@ -104,8 +105,23 @@ if (fs.existsSync(clientDistPath)) {
 }
 
 io.on('connection', (socket) => {
+  socket.on('admin:verify', (payload, cb) => {
+    const provided = String(payload?.adminKey || '').trim();
+    if (!provided || provided !== ADMIN_KEY) {
+      return cb?.({ ok: false, error: '⛔ Clave de Administrador incorrecta.' });
+    }
+    return cb?.({ ok: true });
+  });
+
   socket.on('room:create', (payload, cb) => {
     try {
+      const provided = String(payload?.adminKey || '').trim();
+      if (!provided || provided !== ADMIN_KEY) {
+        return cb?.({
+          ok: false,
+          error: '⛔ Solo el Administrador autorizado puede crear salas de Bingo.'
+        });
+      }
       const { room, player, state } = roomManager.createRoom({
         hostName: payload?.name,
         cardCount: payload?.cardCount ?? 1,

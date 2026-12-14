@@ -114,9 +114,21 @@ export default function App() {
     } catch {}
   };
 
-  const handleCreateRoom = ({ name, cardCount, settings }) => {
+  const handleVerifyAdmin = (adminKey) =>
+    new Promise((resolve) => {
+      socket.emit('admin:verify', { adminKey }, (res) => {
+        if (!res?.ok) {
+          showError(res?.error || '⛔ Clave de Administrador incorrecta.');
+          resolve(false);
+        } else {
+          resolve(true);
+        }
+      });
+    });
+
+  const handleCreateRoom = ({ name, cardCount, settings, adminKey }) => {
     setLoading(true);
-    socket.emit('room:create', { name, cardCount, settings }, (res) => {
+    socket.emit('room:create', { name, cardCount, settings, adminKey }, (res) => {
       setLoading(false);
       if (!res?.ok) {
         showError(res?.error || 'No se pudo crear la sala.');
@@ -310,6 +322,7 @@ export default function App() {
           baseOrigin={baseOrigin}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
+          onVerifyAdmin={handleVerifyAdmin}
           loading={loading}
         />
       ) : room.status === 'lobby' ? (
