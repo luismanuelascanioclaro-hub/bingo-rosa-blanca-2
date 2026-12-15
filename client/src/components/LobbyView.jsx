@@ -245,6 +245,11 @@ export default function LobbyView({
                                 </span>
                                 {req.phone ? ` • 📞 ${req.phone}` : ''}
                               </div>
+                              {req.email && (
+                                <div className="text-[11px] text-cyan-300 truncate">
+                                  ✉️ {req.email}
+                                </div>
+                              )}
                             </div>
                             {cleanPhoneDigits.length >= 7 && (
                               <a
@@ -324,19 +329,30 @@ export default function LobbyView({
                         : 'border-slate-800 bg-slate-950/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`h-2.5 w-2.5 rounded-full ${
+                        className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                           p.connected ? 'bg-emerald-400' : 'bg-slate-600'
                         }`}
                       />
-                      <span className="font-semibold text-white">
-                        {p.name}
-                        {p.id === playerId && (
-                          <span className="ml-1.5 text-xs text-indigo-300">(Tú)</span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-white">
+                            {p.name}
+                            {p.id === playerId && (
+                              <span className="ml-1.5 text-xs text-indigo-300">(Tú)</span>
+                            )}
+                          </span>
+                          {p.isHost && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
+                        </div>
+                        {isHost && !p.isHost && (p.phone || p.email) && (
+                          <div className="truncate text-[11px] text-slate-400">
+                            {p.phone ? `📞 ${p.phone}` : ''}
+                            {p.phone && p.email ? ' • ' : ''}
+                            {p.email ? `✉️ ${p.email}` : ''}
+                          </div>
                         )}
-                      </span>
-                      {p.isHost && <Crown className="h-4 w-4 text-amber-400" />}
+                      </div>
                     </div>
                     <span className="rounded-lg bg-slate-800 px-2 py-0.5 text-xs font-bold text-slate-300">
                       {p.cardCount} {p.cardCount === 1 ? 'cartón' : 'cartones'}

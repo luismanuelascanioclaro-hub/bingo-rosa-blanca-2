@@ -73,6 +73,8 @@ export class RoomManager {
     const players = Array.from(room.players.values()).map((p) => ({
       id: p.id,
       name: p.name,
+      phone: p.phone || '',
+      email: p.email || '',
       isHost: p.isHost,
       connected: p.connected,
       cardCount: p.cards.length
@@ -82,6 +84,7 @@ export class RoomManager {
       id: req.id,
       name: req.name,
       phone: req.phone || '',
+      email: req.email || '',
       cardCount: req.cardCount,
       requestedAt: req.requestedAt
     }));
@@ -180,7 +183,7 @@ export class RoomManager {
     };
   }
 
-  requestJoinRoom({ code, playerName, phone = '', cardCount, socketId, playerId: existingPlayerId }) {
+  requestJoinRoom({ code, playerName, phone = '', email = '', cardCount, socketId, playerId: existingPlayerId }) {
     const normalizedCode = String(code || '').trim().toUpperCase();
     const room = this.rooms.get(normalizedCode);
     if (!room) throw new Error('Sala no encontrada. Verifica el código.');
@@ -210,7 +213,8 @@ export class RoomManager {
     const cleanName = String(playerName || '').trim().slice(0, 24);
     if (!cleanName) throw new Error('Ingresa tu nombre para solicitar acceso.');
 
-    const cleanPhone = String(phone || '').trim().slice(0, 24);
+    const cleanPhone = String(phone || '').trim().slice(0, 30);
+    const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 100);
     const validCardCount = clampCardCount(cardCount);
 
     // Replace any previous pending request from the same socket
@@ -222,6 +226,7 @@ export class RoomManager {
       socketId,
       name: cleanName,
       phone: cleanPhone,
+      email: cleanEmail,
       cardCount: validCardCount,
       requestedAt: Date.now()
     };
@@ -241,6 +246,7 @@ export class RoomManager {
         id: request.id,
         name: request.name,
         phone: request.phone,
+        email: request.email,
         cardCount: request.cardCount,
         requestedAt: request.requestedAt
       });
@@ -254,6 +260,7 @@ export class RoomManager {
         code: room.code,
         name: request.name,
         phone: request.phone,
+        email: request.email,
         cardCount: request.cardCount
       }
     };
@@ -286,6 +293,8 @@ export class RoomManager {
       id: playerId,
       socketId: req.socketId,
       name: req.name,
+      phone: req.phone || '',
+      email: req.email || '',
       isHost: false,
       connected: true,
       cards: []

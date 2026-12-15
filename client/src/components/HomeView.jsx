@@ -1,8 +1,55 @@
-import React, { useState } from 'react';
-import { Users, Play, LogIn, Layers, Sliders, Calendar, MessageCircle, Lock, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Users,
+  Play,
+  LogIn,
+  Layers,
+  Sliders,
+  Calendar,
+  MessageCircle,
+  Lock,
+  ShieldCheck,
+  Mail,
+  Phone,
+  ClipboardList,
+  X
+} from 'lucide-react';
 import { PATTERNS } from '../utils/bingoHelpers';
+import { isNativeMobileApp } from '../socket';
 
 const ADMIN_SESSION_KEY = 'bingo_admin_key_v1';
+const PROFILE_STORAGE_KEY = 'bingo_player_profile_v1';
+
+function loadSavedProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {}
+  return null;
+}
+
+function saveProfileToLocal(profile) {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {}
+}
+
+function decodeJwtPayload(token) {
+  try {
+    const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    return JSON.parse(jsonPayload);
+  } catch {
+    return null;
+  }
+}
 
 function getTodayIso() {
   const d = new Date();
@@ -25,15 +72,34 @@ export default function HomeView({
     }
   })();
 
+  const initialProfile = loadSavedProfile();
+
   const [adminKey, setAdminKey] = useState(savedAdminKey);
   const [isAdmin, setIsAdmin] = useState(Boolean(savedAdminKey));
   const [showAdminPrompt, setShowAdminPrompt] = useState(false);
   const [adminInput, setAdminInput] = useState('');
   const [verifyingAdmin, setVerifyingAdmin] = useState(false);
 
+  // Directorio de jugadores registrados (solo Admin)
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [directoryPlayers, setDirectoryPlayers] = useState([]);
+  const [loadingDirectory, setLoadingDirectory] = useState(false);
+
   const [tab, setTab] = useState('join');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(initialProfile?.name || '');
+  const [phone, setPhone] = useState(initialProfile?.phone || '');
+  const [email, setEmail] = useState(initialProfile?.email || '');
+  const [authMethod, setAuthMethod] = useState(initialProfile?.authMethod || 'manual');
+  const [profileSaved, setProfileSaved] = useState(
+    Boolean(initialProfile?.name && initialProfile?.phone && initialProfile?.email)
+  );
+  const [editingProfile, setEditingProfile] = useState(
+    !Boolean(initialProfile?.name && initialProfile?.phone && initialProfile?.email)
+  );
+  const [registerNotice, setRegisterNotice] = useState('');
+  const [googleClientId, setGoogleClientId] = useState('');
+  const googleBtnRef = useRef(null);
+
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [cardCount, setCardCount] = useState(1);
 
@@ -43,6 +109,101 @@ export default function HomeView({
   const [pattern, setPattern] = useState('line');
   const [drawMode, setDrawMode] = useState('manual');
   const [autoIntervalSec, setAutoIntervalSec] = useState(5);
+
+  const apiRoot = isNativeMobileApp() ? baseOrigin : '';
+
+  // Detectar si Google Sign-In está habilitado en el servidor
+  useEffect(() => {
+    fetch(`${apiRoot}/api/auth-config`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (cfg?.googleClientId) setGoogleClientId(cfg.googleClientId);
+      })
+      .catch(() => {});
+  }, [apiRoot]);
+
+  // Cargar botón oficial de Google / Gmail si hay Client ID configurado
+  useEffect(() => {
+    if (!googleClientId || !editingProfile || !googleBtnRef.current) return;
+    const initGsi = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: (response) => {
+          const payload = decodeJwtPayload(response.credential);
+          if (payload?.email) {
+            const gName = payload.name || name || payload.email.split('@')[0];
+            setName(gName);
+            setEmail(payload.email.toLowerCase());
+            setAuthMethod('google');
+            setRegisterNotice(`✅ Cuenta Gmail detectada: ${payload.email}. Completa tu teléfono y guarda.`);
+          }
+        }
+      });
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'filled_black',
+        size: 'large',
+        shape: 'pill',
+        text: 'continue_with',
+        locale: 'es'
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initGsi();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = initGsi;
+    document.head.appendChild(script);
+  }, [googleClientId, editingProfile]);
+
+  const handleSaveProfile = async () => {
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanName || cleanPhone.replace(/\D/g, '').length < 7 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setRegisterNotice('⚠️ Completa tu Nombre, Teléfono válido y Correo electrónico para registrarte.');
+      return false;
+    }
+
+    const profile = { name: cleanName, phone: cleanPhone, email: cleanEmail, authMethod };
+    saveProfileToLocal(profile);
+    setProfileSaved(true);
+    setEditingProfile(false);
+    setRegisterNotice('✅ ¡Registro guardado! Ya puedes solicitar acceso al Bingo.');
+    setTimeout(() => setRegisterNotice(''), 3500);
+
+    try {
+      await fetch(`${apiRoot}/api/players/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profile)
+      });
+    } catch {}
+    return true;
+  };
+
+  const handleOpenDirectory = async () => {
+    if (!adminKey) return;
+    setShowDirectory(true);
+    setLoadingDirectory(true);
+    try {
+      const res = await fetch(`${apiRoot}/api/admin/players`, {
+        headers: { 'x-admin-key': adminKey }
+      });
+      const data = await res.json();
+      if (data?.ok) {
+        setDirectoryPlayers(data.players || []);
+      }
+    } catch {}
+    setLoadingDirectory(false);
+  };
 
   const handleUnlockAdmin = async (e) => {
     e.preventDefault();
@@ -72,7 +233,7 @@ export default function HomeView({
     } catch {}
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim()) return;
     if (tab === 'create' && isAdmin) {
@@ -90,10 +251,14 @@ export default function HomeView({
       });
     } else {
       if (!roomCode.trim()) return;
+      const ok = await handleSaveProfile();
+      if (!ok) return;
       onJoinRoom({
         code: roomCode.trim().toUpperCase(),
         name: name.trim(),
         phone: phone.trim(),
+        email: email.trim().toLowerCase(),
+        authMethod,
         cardCount
       });
     }
@@ -184,53 +349,156 @@ export default function HomeView({
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Player Name */}
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Tu Nombre
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={24}
-                placeholder="Ej. Carlos, María..."
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-base text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
-              />
-            </div>
+            {/* Registro / Datos de Contacto del Jugador (Nombre + Teléfono + Correo/Gmail) */}
+            {tab === 'create' && isAdmin ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Nombre del Administrador
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={32}
+                  autoComplete="name"
+                  placeholder="Ej. Luis Manuel (Admin)"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-base text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                />
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                    👤 Registro de Jugador (para localizarte)
+                  </span>
+                  {profileSaved && !editingProfile && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingProfile(true)}
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
+                    >
+                      ✏️ Editar
+                    </button>
+                  )}
+                </div>
+
+                {profileSaved && !editingProfile ? (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-1">
+                    <div className="font-extrabold text-emerald-300">✅ {name}</div>
+                    <div className="flex items-center gap-1.5 text-slate-200">
+                      <Phone className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>{phone}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-slate-200">
+                      <Mail className="h-3.5 w-3.5 text-cyan-400" />
+                      <span className="truncate">{email}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {googleClientId && (
+                      <div className="flex flex-col items-center gap-1.5 pb-1">
+                        <div ref={googleBtnRef} />
+                        <span className="text-[11px] text-slate-500">o completa tus datos abajo</span>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Nombre Completo *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={40}
+                        autoComplete="name"
+                        placeholder="Ej. Carlos Pérez"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Número de Teléfono / WhatsApp *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        maxLength={24}
+                        autoComplete="tel"
+                        placeholder="Ej. 300 123 4567"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Correo Electrónico (Gmail) *
+                        </label>
+                        {!email.includes('@') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmail((prev) =>
+                                prev.trim() ? `${prev.trim()}@gmail.com` : '@gmail.com'
+                              )
+                            }
+                            className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/25"
+                          >
+                            + @gmail.com
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="email"
+                        required
+                        maxLength={80}
+                        autoComplete="email"
+                        placeholder="tucorreo@gmail.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSaveProfile}
+                      className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/15 py-2 text-xs font-extrabold text-cyan-200 transition hover:bg-cyan-500/25"
+                    >
+                      💾 Guardar mi Registro
+                    </button>
+                  </div>
+                )}
+
+                {registerNotice && (
+                  <p className="text-center text-xs font-semibold text-amber-300">{registerNotice}</p>
+                )}
+              </div>
+            )}
 
             {/* Room Code (Join only) */}
             {(tab === 'join' || !isAdmin) && (
-              <>
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Clave / Código de Acceso de Sala
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={8}
-                    placeholder="Ej. BNG4K2"
-                    value={roomCode}
-                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center font-mono text-xl font-black tracking-[0.25em] text-amber-300 uppercase placeholder-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Tu WhatsApp / Teléfono <span className="text-slate-500">(para pactar el pago)</span>
-                  </label>
-                  <input
-                    type="tel"
-                    maxLength={24}
-                    placeholder="Ej. 300 123 4567"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
-                  />
-                </div>
-              </>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Clave / Código de Acceso de Sala
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={8}
+                  placeholder="Ej. BNG4K2"
+                  value={roomCode}
+                  onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center font-mono text-xl font-black tracking-[0.25em] text-amber-300 uppercase placeholder-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                />
+              </div>
             )}
 
             {/* Cards Selector (1 - 10) */}
@@ -381,18 +649,28 @@ export default function HomeView({
           {/* Acceso exclusivo Administrador para crear salas */}
           <div className="mt-5 border-t border-slate-800 pt-4 text-center">
             {isAdmin ? (
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
                   <ShieldCheck className="h-4 w-4" />
-                  Modo Administrador Activo
+                  Modo Administrador
                 </span>
-                <button
-                  type="button"
-                  onClick={handleLockAdmin}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold text-slate-300 hover:bg-slate-700"
-                >
-                  🔒 Cerrar Admin
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleOpenDirectory}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-bold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5" />
+                    Registrados
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLockAdmin}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold text-slate-300 hover:bg-slate-700"
+                  >
+                    🔒 Cerrar
+                  </button>
+                </div>
               </div>
             ) : !showAdminPrompt ? (
               <button
@@ -440,6 +718,71 @@ export default function HomeView({
           </div>
         </div>
       </div>
+
+      {/* Modal Directorio de Jugadores Registrados (solo Administrador) */}
+      {showDirectory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-3xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-black text-cyan-300">
+                📋 Directorio de Jugadores Registrados ({directoryPlayers.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowDirectory(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {loadingDirectory ? (
+              <p className="py-8 text-center text-sm text-slate-400">Cargando registros...</p>
+            ) : directoryPlayers.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-400">
+                Aún no hay jugadores registrados. Cuando un jugador guarde sus datos o solicite
+                entrar a una sala, aparecerá aquí.
+              </p>
+            ) : (
+              <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                {directoryPlayers.map((p) => {
+                  const digits = String(p.phone || '').replace(/\D/g, '');
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-2xl border border-slate-800 bg-slate-950/80 p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-white text-sm">{p.name}</span>
+                        {digits.length >= 7 && (
+                          <a
+                            href={`https://wa.me/${digits.length === 10 ? '57' + digits : digits}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-2 py-0.5 font-bold text-emerald-300"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            WhatsApp
+                          </a>
+                        )}
+                      </div>
+                      {p.phone && <div className="text-slate-300">📞 {p.phone}</div>}
+                      {p.email && (
+                        <div className="text-cyan-300">
+                          ✉️{' '}
+                          <a href={`mailto:${p.email}`} className="underline">
+                            {p.email}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

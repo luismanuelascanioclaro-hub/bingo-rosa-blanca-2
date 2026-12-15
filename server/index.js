@@ -26,6 +26,73 @@ const io = new Server(server, {
 
 const roomManager = new RoomManager(io);
 const ADMIN_KEY = String(process.env.ADMIN_KEY || 'ROSABLANCA2026').trim();
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+
+const dataDir = path.resolve(__dirname, './data');
+const registryFile = path.join(dataDir, 'players_registry.json');
+
+function loadPlayerRegistry() {
+  try {
+    if (!fs.existsSync(registryFile)) return [];
+    const raw = fs.readFileSync(registryFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePlayerRegistry(list) {
+  try {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(registryFile, JSON.stringify(list, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error guardando registro de jugadores:', err.message);
+  }
+}
+
+function upsertRegisteredPlayer({ name, phone, email, authMethod = 'manual', roomCode = '' }) {
+  const cleanName = String(name || '').trim().slice(0, 60);
+  const cleanPhone = String(phone || '').trim().slice(0, 30);
+  const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 100);
+  if (!cleanName || (!cleanPhone && !cleanEmail)) return null;
+
+  const list = loadPlayerRegistry();
+  const now = new Date().toISOString();
+  const idx = list.findIndex(
+    (p) =>
+      (cleanEmail && p.email && p.email.toLowerCase() === cleanEmail) ||
+      (cleanPhone && p.phone && p.phone.replace(/\D/g, '') === cleanPhone.replace(/\D/g, '') && cleanPhone.replace(/\D/g, '').length >= 7)
+  );
+
+  if (idx >= 0) {
+    const existing = list[idx];
+    existing.name = cleanName || existing.name;
+    if (cleanPhone) existing.phone = cleanPhone;
+    if (cleanEmail) existing.email = cleanEmail;
+    existing.authMethod = authMethod || existing.authMethod || 'manual';
+    existing.lastSeenAt = now;
+    if (roomCode && !(existing.rooms || []).includes(roomCode)) {
+      existing.rooms = [...(existing.rooms || []), roomCode].slice(-10);
+    }
+    savePlayerRegistry(list);
+    return existing;
+  }
+
+  const record = {
+    id: `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    phone: cleanPhone,
+    email: cleanEmail,
+    authMethod: authMethod || 'manual',
+    registeredAt: now,
+    lastSeenAt: now,
+    rooms: roomCode ? [roomCode] : []
+  };
+  list.unshift(record);
+  savePlayerRegistry(list);
+  return record;
+}
 
 function getLocalLanIp() {
   const nets = os.networkInterfaces();
@@ -56,6 +123,46 @@ app.get('/api/health', (_req, res) => {
     patterns: PATTERNS,
     limits: { minCards: MIN_CARDS_PER_PLAYER, maxCards: MAX_CARDS_PER_PLAYER }
   });
+});
+
+app.get('/api/auth-config', (_req, res) => {
+  res.json({
+    googleClientId: GOOGLE_CLIENT_ID || null
+  });
+});
+
+app.post('/api/players/register', (req, res) => {
+  const { name, phone, email, authMethod } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanPhone = String(phone || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!cleanName) {
+    return res.status(400).json({ ok: false, error: 'Ingresa tu nombre completo.' });
+  }
+  if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 7) {
+    return res.status(400).json({ ok: false, error: 'Ingresa un número de teléfono / WhatsApp válido.' });
+  }
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ ok: false, error: 'Ingresa un correo electrónico válido.' });
+  }
+
+  const player = upsertRegisteredPlayer({
+    name: cleanName,
+    phone: cleanPhone,
+    email: cleanEmail,
+    authMethod: authMethod === 'google' ? 'google' : 'manual'
+  });
+  return res.json({ ok: true, player });
+});
+
+app.get('/api/admin/players', (req, res) => {
+  const provided = String(req.headers['x-admin-key'] || req.query.adminKey || '').trim();
+  if (!provided || provided !== ADMIN_KEY) {
+    return res.status(403).json({ ok: false, error: '⛔ Clave de Administrador inválida.' });
+  }
+  const list = loadPlayerRegistry();
+  return res.json({ ok: true, players: list });
 });
 
 app.get('/api/rooms/:code', (req, res) => {
@@ -137,10 +244,20 @@ io.on('connection', (socket) => {
 
   socket.on('room:join', (payload, cb) => {
     try {
+      if (payload?.name && (payload?.phone || payload?.email)) {
+        upsertRegisteredPlayer({
+          name: payload?.name,
+          phone: payload?.phone || '',
+          email: payload?.email || '',
+          authMethod: payload?.authMethod || 'manual',
+          roomCode: String(payload?.code || '').trim().toUpperCase()
+        });
+      }
       const result = roomManager.requestJoinRoom({
         code: payload?.code,
         playerName: payload?.name,
         phone: payload?.phone || '',
+        email: payload?.email || '',
         cardCount: payload?.cardCount ?? 1,
         playerId: payload?.playerId,
         socketId: socket.id

@@ -159,9 +159,9 @@ export default function App() {
     });
   };
 
-  const handleJoinRoom = ({ code, name, phone, cardCount }) => {
+  const handleJoinRoom = ({ code, name, phone, email, authMethod, cardCount }) => {
     setLoading(true);
-    socket.emit('room:join', { code, name, phone, cardCount }, (res) => {
+    socket.emit('room:join', { code, name, phone, email, authMethod, cardCount }, (res) => {
       setLoading(false);
       if (!res?.ok) {
         showError(res?.error || 'No se pudo enviar la solicitud.');
@@ -382,6 +382,12 @@ export default function App() {
                 <div className="flex justify-between">
                   <span className="text-slate-400">WhatsApp / Tel:</span>
                   <span className="font-bold text-emerald-300">{pendingRequest.phone}</span>
+                </div>
+              )}
+              {pendingRequest.email && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Correo:</span>
+                  <span className="truncate font-bold text-cyan-300">{pendingRequest.email}</span>
                 </div>
               )}
             </div>
