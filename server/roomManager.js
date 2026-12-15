@@ -41,6 +41,7 @@ export class RoomManager {
     this.io = io;
     this.rooms = new Map();
     this.socketToSession = new Map(); // socketId -> { code, playerId }
+    this.socketToPending = new Map(); // socketId -> { code, requestId }
   }
 
   generateUniqueRoomCode() {
@@ -77,6 +78,14 @@ export class RoomManager {
       cardCount: p.cards.length
     }));
 
+    const pendingRequests = Array.from(room.pendingRequests?.values() || []).map((req) => ({
+      id: req.id,
+      name: req.name,
+      phone: req.phone || '',
+      cardCount: req.cardCount,
+      requestedAt: req.requestedAt
+    }));
+
     return {
       code: room.code,
       gameDate: room.gameDate,
@@ -87,6 +96,7 @@ export class RoomManager {
       settings: { ...room.settings },
       autoRunning: Boolean(room.autoTimer),
       players,
+      pendingRequests,
       totalCards: players.reduce((acc, p) => acc + p.cardCount, 0),
       drawnBalls: room.drawnBalls,
       remainingCount: room.deck.length,
@@ -137,6 +147,7 @@ export class RoomManager {
         autoIntervalMs: clampInterval(settings.autoIntervalMs ?? 5000)
       },
       players: new Map(),
+      pendingRequests: new Map(),
       existingCardSignatures: new Set(),
       deck: createShuffledDeck(),
       drawnBalls: [],
@@ -167,6 +178,176 @@ export class RoomManager {
       player: hostPlayer,
       state: this.getPublicRoomState(room)
     };
+  }
+
+  requestJoinRoom({ code, playerName, phone = '', cardCount, socketId, playerId: existingPlayerId }) {
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    const room = this.rooms.get(normalizedCode);
+    if (!room) throw new Error('Sala no encontrada. Verifica el código.');
+
+    // Reconnection path for already-approved players
+    if (existingPlayerId && room.players.has(existingPlayerId)) {
+      const existing = room.players.get(existingPlayerId);
+      existing.socketId = socketId;
+      existing.connected = true;
+      this.socketToSession.set(socketId, { code: normalizedCode, playerId: existing.id });
+      return {
+        approved: true,
+        room,
+        player: existing,
+        state: this.getPublicRoomState(room)
+      };
+    }
+
+    if (room.status !== 'lobby') {
+      throw new Error('La partida ya comenzó. Espera a que termine la ronda actual.');
+    }
+
+    if (room.players.size >= room.settings.maxPlayers) {
+      throw new Error(`La sala ya alcanzó el cupo máximo de ${room.settings.maxPlayers} jugadores.`);
+    }
+
+    const cleanName = String(playerName || '').trim().slice(0, 24);
+    if (!cleanName) throw new Error('Ingresa tu nombre para solicitar acceso.');
+
+    const cleanPhone = String(phone || '').trim().slice(0, 24);
+    const validCardCount = clampCardCount(cardCount);
+
+    // Replace any previous pending request from the same socket
+    this.cancelJoinRequest(socketId, true);
+
+    const requestId = crypto.randomUUID();
+    const request = {
+      id: requestId,
+      socketId,
+      name: cleanName,
+      phone: cleanPhone,
+      cardCount: validCardCount,
+      requestedAt: Date.now()
+    };
+
+    room.pendingRequests.set(requestId, request);
+    this.socketToPending.set(socketId, { code: normalizedCode, requestId });
+
+    room.lastNotice = {
+      type: 'info',
+      text: `🔔 ${cleanName} solicita entrar con ${validCardCount} ${validCardCount === 1 ? 'cartón' : 'cartones'}. Pacta el pago y autoriza en el panel.`
+    };
+    this.emitRoomState(room);
+
+    const host = room.players.get(room.hostId);
+    if (host?.socketId) {
+      this.io.to(host.socketId).emit('room:join_request', {
+        id: request.id,
+        name: request.name,
+        phone: request.phone,
+        cardCount: request.cardCount,
+        requestedAt: request.requestedAt
+      });
+    }
+
+    return {
+      approved: false,
+      pending: true,
+      request: {
+        id: request.id,
+        code: room.code,
+        name: request.name,
+        phone: request.phone,
+        cardCount: request.cardCount
+      }
+    };
+  }
+
+  approveJoinRequest(hostSocketId, requestId, approvedCardCount) {
+    const session = this.socketToSession.get(hostSocketId);
+    if (!session) throw new Error('Sesión no encontrada.');
+    const room = this.rooms.get(session.code);
+    if (!room) throw new Error('Sala no encontrada.');
+    if (room.hostId !== session.playerId) {
+      throw new Error('Solo el Administrador puede autorizar jugadores.');
+    }
+    if (room.status !== 'lobby') {
+      throw new Error('Solo puedes autorizar nuevos jugadores mientras la sala está en espera.');
+    }
+    if (room.players.size >= room.settings.maxPlayers) {
+      throw new Error(`La sala ya alcanzó el cupo máximo de ${room.settings.maxPlayers} jugadores.`);
+    }
+
+    const req = room.pendingRequests.get(requestId);
+    if (!req) throw new Error('La solicitud ya no está disponible o el jugador se desconectó.');
+
+    room.pendingRequests.delete(requestId);
+    this.socketToPending.delete(req.socketId);
+
+    const validCardCount = clampCardCount(approvedCardCount ?? req.cardCount);
+    const playerId = crypto.randomUUID();
+    const player = {
+      id: playerId,
+      socketId: req.socketId,
+      name: req.name,
+      isHost: false,
+      connected: true,
+      cards: []
+    };
+    player.cards = this.buildCardsForPlayer(room, playerId, req.name, validCardCount);
+
+    room.players.set(playerId, player);
+    this.socketToSession.set(req.socketId, { code: room.code, playerId });
+
+    const playerSocket = this.io.sockets.sockets.get(req.socketId);
+    if (playerSocket) {
+      playerSocket.join(room.code);
+    }
+
+    room.lastNotice = {
+      type: 'info',
+      text: `✅ ${req.name} fue autorizado con ${validCardCount} ${validCardCount === 1 ? 'cartón' : 'cartones'}.`
+    };
+
+    const state = this.getPublicRoomState(room);
+    this.io.to(req.socketId).emit('room:join_approved', {
+      code: room.code,
+      playerId: player.id,
+      name: player.name,
+      state,
+      cards: player.cards
+    });
+    this.emitRoomState(room);
+    return player;
+  }
+
+  rejectJoinRequest(hostSocketId, requestId, reason = '') {
+    const session = this.socketToSession.get(hostSocketId);
+    if (!session) throw new Error('Sesión no encontrada.');
+    const room = this.rooms.get(session.code);
+    if (!room) throw new Error('Sala no encontrada.');
+    if (room.hostId !== session.playerId) {
+      throw new Error('Solo el Administrador puede rechazar solicitudes.');
+    }
+
+    const req = room.pendingRequests.get(requestId);
+    if (!req) return;
+
+    room.pendingRequests.delete(requestId);
+    this.socketToPending.delete(req.socketId);
+
+    this.io.to(req.socketId).emit('room:join_rejected', {
+      code: room.code,
+      reason: reason || 'El Administrador no autorizó el ingreso a esta sala.'
+    });
+    this.emitRoomState(room);
+  }
+
+  cancelJoinRequest(socketId, silent = false) {
+    const pending = this.socketToPending.get(socketId);
+    if (!pending) return;
+    this.socketToPending.delete(socketId);
+    const room = this.rooms.get(pending.code);
+    if (!room) return;
+    if (room.pendingRequests.delete(pending.requestId) && !silent) {
+      this.emitRoomState(room);
+    }
   }
 
   joinRoom({ code, playerName, cardCount, socketId, playerId: existingPlayerId }) {
@@ -229,6 +410,9 @@ export class RoomManager {
 
     const player = room.players.get(session.playerId);
     if (!player) throw new Error('Jugador no encontrado.');
+    if (!player.isHost) {
+      throw new Error('Solo el Administrador puede modificar la cantidad de cartones autorizados.');
+    }
 
     const target = clampCardCount(cardCount);
     if (target > player.cards.length) {
@@ -546,6 +730,9 @@ export class RoomManager {
 
     const player = room.players.get(session.playerId);
     if (!player) throw new Error('Jugador no encontrado.');
+    if (!player.isHost) {
+      throw new Error('Solo el Administrador puede modificar la cantidad de cartones autorizados.');
+    }
 
     const card = cardId
       ? player.cards.find((c) => c.id === cardId)
@@ -621,6 +808,7 @@ export class RoomManager {
   }
 
   handleDisconnect(socketId) {
+    this.cancelJoinRequest(socketId);
     const session = this.socketToSession.get(socketId);
     if (!session) return;
     this.socketToSession.delete(socketId);

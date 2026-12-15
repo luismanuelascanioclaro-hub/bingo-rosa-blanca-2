@@ -137,16 +137,59 @@ io.on('connection', (socket) => {
 
   socket.on('room:join', (payload, cb) => {
     try {
-      const { room, player, state } = roomManager.joinRoom({
+      const result = roomManager.requestJoinRoom({
         code: payload?.code,
         playerName: payload?.name,
+        phone: payload?.phone || '',
         cardCount: payload?.cardCount ?? 1,
         playerId: payload?.playerId,
         socketId: socket.id
       });
-      socket.join(room.code);
-      roomManager.emitRoomState(room);
-      cb?.({ ok: true, code: room.code, playerId: player.id, state, cards: player.cards });
+      if (result.approved) {
+        socket.join(result.room.code);
+        roomManager.emitRoomState(result.room);
+        return cb?.({
+          ok: true,
+          approved: true,
+          code: result.room.code,
+          playerId: result.player.id,
+          state: result.state,
+          cards: result.player.cards
+        });
+      }
+      return cb?.({
+        ok: true,
+        approved: false,
+        pending: true,
+        request: result.request
+      });
+    } catch (err) {
+      cb?.({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('room:cancel_request', (_payload, cb) => {
+    try {
+      roomManager.cancelJoinRequest(socket.id);
+      cb?.({ ok: true });
+    } catch (err) {
+      cb?.({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('room:approve_request', (payload, cb) => {
+    try {
+      roomManager.approveJoinRequest(socket.id, payload?.requestId, payload?.cardCount);
+      cb?.({ ok: true });
+    } catch (err) {
+      cb?.({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('room:reject_request', (payload, cb) => {
+    try {
+      roomManager.rejectJoinRequest(socket.id, payload?.requestId, payload?.reason);
+      cb?.({ ok: true });
     } catch (err) {
       cb?.({ ok: false, error: err.message });
     }

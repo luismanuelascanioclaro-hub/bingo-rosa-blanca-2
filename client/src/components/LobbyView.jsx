@@ -26,14 +26,41 @@ export default function LobbyView({
   onUpdateSettings,
   onStartGame,
   onLeaveRoom,
-  onOpenPrintView
+  onOpenPrintView,
+  onApproveRequest,
+  onRejectRequest
 }) {
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [baseShareOrigin, setBaseShareOrigin] = useState(window.location.origin);
+  const [requestCardCounts, setRequestCardCounts] = useState({});
   const isHost = room.hostId === playerId;
   const currentPlayer = room.players.find((p) => p.id === playerId);
   const myCardCount = currentPlayer?.cardCount || cards.length || 1;
+  const pendingRequests = room.pendingRequests || [];
+
+  // Sonido de campanita al Administrador cuando llega una nueva solicitud de ingreso
+  useEffect(() => {
+    if (!isHost || pendingRequests.length === 0) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      [660, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+        gain.gain.setValueAtTime(0.18, now + idx * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.12);
+        osc.stop(now + idx * 0.12 + 0.25);
+      });
+    } catch {}
+  }, [isHost, pendingRequests.length]);
 
   useEffect(() => {
     const isLocalhost =
@@ -172,6 +199,115 @@ export default function LobbyView({
                 <div className="mt-1 text-2xl font-black text-white">{room.totalCards}</div>
               </div>
             </div>
+
+            {/* Panel exclusivo del Administrador: Solicitudes de Pago / Autorización */}
+            {isHost && (
+              <div
+                className={`rounded-2xl border p-4 ${
+                  pendingRequests.length > 0
+                    ? 'border-amber-400/60 bg-amber-500/10 shadow-[0_0_25px_rgba(251,191,36,0.18)]'
+                    : 'border-slate-800 bg-slate-900/80'
+                }`}
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-black uppercase tracking-wider text-amber-300">
+                    🔔 Solicitudes por Autorizar ({pendingRequests.length})
+                  </h2>
+                  {pendingRequests.length > 0 && (
+                    <span className="animate-pulse rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
+                      NUEVA
+                    </span>
+                  )}
+                </div>
+
+                {pendingRequests.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    Cuando un jugador solicite entrar a la sala, aparecerá aquí para que pactes el
+                    pago y autorices su ingreso.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingRequests.map((req) => {
+                      const chosenCards = requestCardCounts[req.id] ?? req.cardCount;
+                      const cleanPhoneDigits = String(req.phone || '').replace(/\D/g, '');
+                      return (
+                        <div
+                          key={req.id}
+                          className="rounded-xl border border-amber-400/30 bg-slate-950/90 p-3 space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-extrabold text-white">{req.name}</div>
+                              <div className="text-xs text-slate-400">
+                                Pidió{' '}
+                                <span className="font-bold text-amber-300">
+                                  {req.cardCount} {req.cardCount === 1 ? 'cartón' : 'cartones'}
+                                </span>
+                                {req.phone ? ` • 📞 ${req.phone}` : ''}
+                              </div>
+                            </div>
+                            {cleanPhoneDigits.length >= 7 && (
+                              <a
+                                href={`https://wa.me/${
+                                  cleanPhoneDigits.length === 10
+                                    ? '57' + cleanPhoneDigits
+                                    : cleanPhoneDigits
+                                }?text=${encodeURIComponent(
+                                  `Hola ${req.name}, recibí tu solicitud para jugar BINGO Rosa Blanca (Sala ${room.code}, ${chosenCards} cartón(es)). ¡Pactemos el pago para activar tus cartones!`
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/30"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                WhatsApp
+                              </a>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-400">Cartones a autorizar:</span>
+                            <select
+                              value={chosenCards}
+                              onChange={(e) =>
+                                setRequestCardCounts((prev) => ({
+                                  ...prev,
+                                  [req.id]: Number(e.target.value)
+                                }))
+                              }
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-bold text-amber-300"
+                            >
+                              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                                <option key={n} value={n}>
+                                  {n} {n === 1 ? 'cartón' : 'cartones'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onApproveRequest?.(req.id, chosenCards)}
+                              className="rounded-xl bg-emerald-500 py-2 text-xs font-black text-slate-950 transition hover:bg-emerald-400 active:scale-95"
+                            >
+                              ✅ Autorizar (Pago OK)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRejectRequest?.(req.id)}
+                              className="rounded-xl border border-rose-500/40 bg-rose-500/15 py-2 text-xs font-bold text-rose-300 transition hover:bg-rose-500/25 active:scale-95"
+                            >
+                              ❌ Rechazar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Players List */}
             <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
@@ -371,10 +507,12 @@ export default function LobbyView({
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-                    Elige tus Cartones (1 a 10)
+                    {isHost ? 'Elige tus Cartones (1 a 10)' : 'Tus Cartones Autorizados'}
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Cada cartón es único en la sala. Puedes ajustar antes de empezar.
+                    {isHost
+                      ? 'Cada cartón es único en la sala. Puedes ajustar antes de empezar.'
+                      : '✅ Acceso y cartones autorizados por el Administrador.'}
                   </p>
                 </div>
                 <span className="rounded-xl bg-indigo-500/20 px-3 py-1 text-xs font-bold text-indigo-300">
@@ -382,22 +520,24 @@ export default function LobbyView({
                 </span>
               </div>
 
-              <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => onSetCardCount(n)}
-                    className={`rounded-xl py-2 text-sm font-bold transition ${
-                      myCardCount === n
-                        ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+              {isHost && (
+                <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
+                  {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => onSetCardCount(n)}
+                      className={`rounded-xl py-2 text-sm font-bold transition ${
+                        myCardCount === n
+                          ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Cards Preview */}

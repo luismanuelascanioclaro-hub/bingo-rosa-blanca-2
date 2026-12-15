@@ -28,6 +28,7 @@ export default function App() {
   const [inspectingCard, setInspectingCard] = useState(null);
   const [isVoiceSpeaking, setIsVoiceSpeaking] = useState(false);
   const [showMinigames, setShowMinigames] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState(null);
   const [isConnected, setIsConnected] = useState(socket.connected);
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverInput, setServerInput] = useState(getSavedServerUrl());
@@ -79,8 +80,23 @@ export default function App() {
       }
     };
 
+    const onJoinApproved = (payload) => {
+      setPendingRequest(null);
+      setRoom(payload.state);
+      setPlayerId(payload.playerId);
+      setCards(payload.cards || []);
+      persistSession(payload.code, payload.playerId, payload.name);
+    };
+
+    const onJoinRejected = (payload) => {
+      setPendingRequest(null);
+      showError(payload?.reason || 'El Administrador no autorizó el ingreso a esta sala.');
+    };
+
     socket.on('room:state', onRoomState);
     socket.on('player:cards', onPlayerCards);
+    socket.on('room:join_approved', onJoinApproved);
+    socket.on('room:join_rejected', onJoinRejected);
 
     // Attempt seamless reconnection if session exists
     try {
@@ -105,6 +121,8 @@ export default function App() {
     return () => {
       socket.off('room:state', onRoomState);
       socket.off('player:cards', onPlayerCards);
+      socket.off('room:join_approved', onJoinApproved);
+      socket.off('room:join_rejected', onJoinRejected);
     };
   }, []);
 
@@ -141,18 +159,39 @@ export default function App() {
     });
   };
 
-  const handleJoinRoom = ({ code, name, cardCount }) => {
+  const handleJoinRoom = ({ code, name, phone, cardCount }) => {
     setLoading(true);
-    socket.emit('room:join', { code, name, cardCount }, (res) => {
+    socket.emit('room:join', { code, name, phone, cardCount }, (res) => {
       setLoading(false);
       if (!res?.ok) {
-        showError(res?.error || 'No se pudo unir a la sala.');
+        showError(res?.error || 'No se pudo enviar la solicitud.');
+        return;
+      }
+      if (res.pending) {
+        setPendingRequest(res.request);
         return;
       }
       setRoom(res.state);
       setPlayerId(res.playerId);
       setCards(res.cards || []);
       persistSession(res.code, res.playerId, name);
+    });
+  };
+
+  const handleCancelRequest = () => {
+    socket.emit('room:cancel_request', {}, () => {});
+    setPendingRequest(null);
+  };
+
+  const handleApproveRequest = (requestId, cardCount) => {
+    socket.emit('room:approve_request', { requestId, cardCount }, (res) => {
+      if (!res?.ok) showError(res?.error || 'No se pudo autorizar la solicitud.');
+    });
+  };
+
+  const handleRejectRequest = (requestId) => {
+    socket.emit('room:reject_request', { requestId }, (res) => {
+      if (!res?.ok) showError(res?.error || 'No se pudo rechazar la solicitud.');
     });
   };
 
@@ -316,7 +355,59 @@ export default function App() {
         </div>
       )}
 
-      {!room ? (
+      {!room && pendingRequest ? (
+        <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 px-4 py-10 flex items-center justify-center">
+          <div className="w-full max-w-md rounded-3xl border border-amber-400/30 bg-slate-900/95 p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border-2 border-amber-400/50 bg-amber-400/15 text-3xl animate-pulse">
+              ⏳
+            </div>
+            <h2 className="text-xl font-black text-white">Solicitud Enviada al Administrador</h2>
+            <p className="mt-2 text-sm text-slate-300">
+              Ya notificamos tu intención de jugar en la sala{' '}
+              <span className="font-mono font-black text-amber-300">{pendingRequest.code}</span>.
+            </p>
+            <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-left text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Jugador:</span>
+                <span className="font-bold text-white">{pendingRequest.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Cartones solicitados:</span>
+                <span className="font-bold text-amber-300">
+                  {pendingRequest.cardCount}{' '}
+                  {pendingRequest.cardCount === 1 ? 'cartón' : 'cartones'}
+                </span>
+              </div>
+              {pendingRequest.phone && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">WhatsApp / Tel:</span>
+                  <span className="font-bold text-emerald-300">{pendingRequest.phone}</span>
+                </div>
+              )}
+            </div>
+            <p className="mt-4 text-xs text-slate-400">
+              Una vez pactes el pago con el Administrador, él autorizará tu acceso y entrarás
+              automáticamente con tus cartones listos.
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowMinigames(true)}
+                className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110"
+              >
+                🎮 Jugar Minijuegos mientras me autorizan
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelRequest}
+                className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2.5 text-xs font-bold text-rose-300 hover:bg-rose-500/20"
+              >
+                Cancelar Solicitud
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : !room ? (
         <HomeView
           initialRoomCode={initialCodeFromUrl}
           baseOrigin={baseOrigin}
@@ -336,6 +427,8 @@ export default function App() {
           onStartGame={handleStartGame}
           onLeaveRoom={handleLeaveRoom}
           onOpenPrintView={setInspectingCard}
+          onApproveRequest={handleApproveRequest}
+          onRejectRequest={handleRejectRequest}
         />
       ) : (
         <GameView

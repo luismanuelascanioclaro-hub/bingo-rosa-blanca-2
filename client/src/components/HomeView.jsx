@@ -33,6 +33,7 @@ export default function HomeView({
 
   const [tab, setTab] = useState('join');
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [cardCount, setCardCount] = useState(1);
 
@@ -92,6 +93,7 @@ export default function HomeView({
       onJoinRoom({
         code: roomCode.trim().toUpperCase(),
         name: name.trim(),
+        phone: phone.trim(),
         cardCount
       });
     }
@@ -200,20 +202,35 @@ export default function HomeView({
 
             {/* Room Code (Join only) */}
             {(tab === 'join' || !isAdmin) && (
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Clave / Código de Acceso de Sala
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={8}
-                  placeholder="Ej. BNG4K2"
-                  value={roomCode}
-                  onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center font-mono text-xl font-black tracking-[0.25em] text-amber-300 uppercase placeholder-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Clave / Código de Acceso de Sala
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={8}
+                    placeholder="Ej. BNG4K2"
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center font-mono text-xl font-black tracking-[0.25em] text-amber-300 uppercase placeholder-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Tu WhatsApp / Teléfono <span className="text-slate-500">(para pactar el pago)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={24}
+                    placeholder="Ej. 300 123 4567"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  />
+                </div>
+              </>
             )}
 
             {/* Cards Selector (1 - 10) */}
@@ -354,10 +371,10 @@ export default function HomeView({
               className="w-full rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 py-3.5 text-base font-black text-slate-950 shadow-lg shadow-amber-500/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
             >
               {loading
-                ? 'Conectando...'
+                ? 'Enviando solicitud...'
                 : tab === 'create' && isAdmin
                 ? 'Crear Sala y Entrar al Lobby'
-                : 'Unirme a la Sala'}
+                : '📩 Solicitar Acceso al Administrador'}
             </button>
           </form>
 
