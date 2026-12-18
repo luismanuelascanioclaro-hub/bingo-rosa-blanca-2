@@ -21,7 +21,21 @@ const io = new Server(server, {
   cors: {
     origin: '*',
     methods: ['GET', 'POST']
+  },
+  pingInterval: 25000,
+  pingTimeout: 60000,
+  connectionStateRecovery: {
+    maxDisconnectionDuration: 2 * 60 * 1000,
+    skipMiddlewares: true
   }
+});
+
+// Anti-crash guards so an unexpected runtime error never kills active rooms
+process.on('uncaughtException', (err) => {
+  console.error('[ANTI-CRASH] uncaughtException:', err?.stack || err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[ANTI-CRASH] unhandledRejection:', reason);
 });
 
 const roomManager = new RoomManager(io);
@@ -376,11 +390,23 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    roomManager.handleDisconnect(socket.id);
+    try {
+      roomManager.handleDisconnect(socket.id);
+    } catch (err) {
+      console.error('Error en disconnect:', err?.message || err);
+    }
   });
 });
 
 const PORT = Number(process.env.PORT) || 3001;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`🎱 Servidor BINGO Online corriendo en http://localhost:${PORT}`);
+
+  // Keep-alive self-ping on Render when RENDER_EXTERNAL_URL is configured
+  const externalUrl = String(process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (externalUrl) {
+    setInterval(() => {
+      fetch(`${externalUrl}/api/health`).catch(() => {});
+    }, 10 * 60 * 1000);
+  }
 });

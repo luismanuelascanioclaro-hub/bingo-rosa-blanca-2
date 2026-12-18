@@ -1,4 +1,7 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import {
   MIN_CARDS_PER_PLAYER,
   MAX_CARDS_PER_PLAYER,
@@ -8,6 +11,12 @@ import {
   getBallInfo,
   validateCardWin
 } from './bingoEngine.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const SNAPSHOT_DIR = path.join(__dirname, 'data');
+const SNAPSHOT_FILE = path.join(SNAPSHOT_DIR, 'rooms_snapshot.json');
+const MAX_ROOM_AGE_MS = 24 * 60 * 60 * 1000;
 
 function randomRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -42,6 +51,115 @@ export class RoomManager {
     this.rooms = new Map();
     this.socketToSession = new Map(); // socketId -> { code, playerId }
     this.socketToPending = new Map(); // socketId -> { code, requestId }
+    this.saveTimer = null;
+    this.loadRoomsSnapshot();
+  }
+
+  scheduleSaveSnapshot() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.saveRoomsSnapshotNow();
+    }, 400);
+  }
+
+  saveRoomsSnapshotNow() {
+    try {
+      if (!fs.existsSync(SNAPSHOT_DIR)) {
+        fs.mkdirSync(SNAPSHOT_DIR, { recursive: true });
+      }
+      const now = Date.now();
+      const serialized = [];
+      for (const room of this.rooms.values()) {
+        if (now - (room.createdAt || now) > MAX_ROOM_AGE_MS) continue;
+        serialized.push({
+          code: room.code,
+          gameDate: room.gameDate,
+          roundNumber: room.roundNumber,
+          roundHistory: room.roundHistory || [],
+          nextCardSerial: room.nextCardSerial,
+          hostId: room.hostId,
+          status: room.status,
+          settings: room.settings,
+          players: Array.from(room.players.values()).map((p) => ({
+            id: p.id,
+            name: p.name,
+            phone: p.phone || '',
+            email: p.email || '',
+            isHost: p.isHost,
+            cards: p.cards
+          })),
+          existingCardSignatures: Array.from(room.existingCardSignatures || []),
+          deck: room.deck,
+          drawnBalls: room.drawnBalls,
+          winner: room.winner,
+          lastNotice: room.lastNotice,
+          createdAt: room.createdAt || now
+        });
+      }
+      fs.writeFileSync(
+        SNAPSHOT_FILE,
+        JSON.stringify({ savedAt: now, rooms: serialized }),
+        'utf8'
+      );
+    } catch (err) {
+      console.error('Error guardando respaldo de salas:', err?.message || err);
+    }
+  }
+
+  loadRoomsSnapshot() {
+    try {
+      if (!fs.existsSync(SNAPSHOT_FILE)) return;
+      const parsed = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, 'utf8'));
+      const list = Array.isArray(parsed?.rooms) ? parsed.rooms : [];
+      const now = Date.now();
+      let restored = 0;
+      for (const r of list) {
+        if (!r?.code || now - (r.createdAt || 0) > MAX_ROOM_AGE_MS) continue;
+        const playersMap = new Map();
+        for (const p of r.players || []) {
+          playersMap.set(p.id, {
+            id: p.id,
+            socketId: null,
+            name: p.name,
+            phone: p.phone || '',
+            email: p.email || '',
+            isHost: Boolean(p.isHost),
+            connected: false,
+            cards: Array.isArray(p.cards) ? p.cards : []
+          });
+        }
+        const drawnBalls = Array.isArray(r.drawnBalls) ? r.drawnBalls : [];
+        const room = {
+          code: r.code,
+          gameDate: r.gameDate,
+          roundNumber: r.roundNumber || 1,
+          roundHistory: Array.isArray(r.roundHistory) ? r.roundHistory : [],
+          nextCardSerial: r.nextCardSerial || 1,
+          hostId: r.hostId,
+          status: r.status || 'lobby',
+          settings: r.settings || { maxPlayers: 20, pattern: 'line', drawMode: 'manual', autoIntervalMs: 5000 },
+          players: playersMap,
+          pendingRequests: new Map(),
+          existingCardSignatures: new Set(r.existingCardSignatures || []),
+          deck: Array.isArray(r.deck) ? r.deck : createShuffledDeck(),
+          drawnBalls,
+          drawnSet: new Set(drawnBalls.map((b) => b.number)),
+          winner: r.winner || null,
+          firstEligibleWinner: null,
+          autoTimer: null,
+          lastNotice: r.lastNotice || null,
+          createdAt: r.createdAt || now
+        };
+        this.rooms.set(room.code, room);
+        restored++;
+      }
+      if (restored > 0) {
+        console.log(`♻️ Respaldo restaurado: ${restored} sala(s) activa(s) recuperada(s).`);
+      }
+    } catch (err) {
+      console.error('Error restaurando respaldo de salas:', err?.message || err);
+    }
   }
 
   generateUniqueRoomCode() {
@@ -111,6 +229,7 @@ export class RoomManager {
   emitRoomState(room) {
     const state = this.getPublicRoomState(room);
     this.io.to(room.code).emit('room:state', state);
+    this.scheduleSaveSnapshot();
   }
 
   emitPlayerCards(player) {
@@ -175,6 +294,7 @@ export class RoomManager {
     room.players.set(playerId, hostPlayer);
     this.rooms.set(code, room);
     this.socketToSession.set(socketId, { code, playerId });
+    this.scheduleSaveSnapshot();
 
     return {
       room,
@@ -739,9 +859,6 @@ export class RoomManager {
 
     const player = room.players.get(session.playerId);
     if (!player) throw new Error('Jugador no encontrado.');
-    if (!player.isHost) {
-      throw new Error('Solo el Administrador puede modificar la cantidad de cartones autorizados.');
-    }
 
     const card = cardId
       ? player.cards.find((c) => c.id === cardId)

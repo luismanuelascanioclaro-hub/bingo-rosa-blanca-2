@@ -39,15 +39,88 @@ export default function App() {
   const encodedCardFromUrl = urlParams.get('carton') || '';
   const scannedCard = encodedCardFromUrl ? decodeCardPayload(encodedCardFromUrl) : null;
 
+  const readSavedSession = () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      if (!saved?.code || !saved?.playerId) return null;
+      // Expire sessions older than 12 hours
+      if (saved.savedAt && Date.now() - saved.savedAt > 12 * 60 * 60 * 1000) {
+        localStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      return saved;
+    } catch {
+      return null;
+    }
+  };
+
+  const clearSavedSession = () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {}
+  };
+
+  const persistSession = (code, pid, name) => {
+    const payload = JSON.stringify({ code, playerId: pid, name, savedAt: Date.now() });
+    try {
+      localStorage.setItem(STORAGE_KEY, payload);
+      sessionStorage.setItem(STORAGE_KEY, payload);
+    } catch {}
+  };
+
   useEffect(() => {
-    const onConnect = () => setIsConnected(true);
+    const attemptReconnect = () => {
+      const saved = readSavedSession();
+      if (!saved) return;
+      socket.emit(
+        'room:join',
+        { code: saved.code, playerId: saved.playerId, name: saved.name },
+        (res) => {
+          if (res?.ok && res?.approved !== false) {
+            setRoom(res.state);
+            setPlayerId(res.playerId);
+            setCards(res.cards || []);
+          } else if (res?.ok === false && /no encontrada/i.test(res?.error || '')) {
+            clearSavedSession();
+          }
+        }
+      );
+    };
+
+    const onConnect = () => {
+      setIsConnected(true);
+      attemptReconnect();
+    };
     const onDisconnect = () => setIsConnected(false);
+
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (socket.disconnected) {
+        socket.connect();
+      } else {
+        attemptReconnect();
+      }
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    document.addEventListener('visibilitychange', onVisibilityOrOnline);
+    window.addEventListener('online', onVisibilityOrOnline);
+
     setIsConnected(socket.connected);
+    if (socket.connected) {
+      attemptReconnect();
+    }
+
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline);
+      window.removeEventListener('online', onVisibilityOrOnline);
     };
   }, []);
 
@@ -98,26 +171,6 @@ export default function App() {
     socket.on('room:join_approved', onJoinApproved);
     socket.on('room:join_rejected', onJoinRejected);
 
-    // Attempt seamless reconnection if session exists
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
-      if (saved?.code && saved?.playerId) {
-        socket.emit(
-          'room:join',
-          { code: saved.code, playerId: saved.playerId, name: saved.name },
-          (res) => {
-            if (res?.ok) {
-              setRoom(res.state);
-              setPlayerId(res.playerId);
-              setCards(res.cards || []);
-            } else {
-              sessionStorage.removeItem(STORAGE_KEY);
-            }
-          }
-        );
-      }
-    } catch {}
-
     return () => {
       socket.off('room:state', onRoomState);
       socket.off('player:cards', onPlayerCards);
@@ -125,12 +178,6 @@ export default function App() {
       socket.off('room:join_rejected', onJoinRejected);
     };
   }, []);
-
-  const persistSession = (code, pid, name) => {
-    try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ code, playerId: pid, name }));
-    } catch {}
-  };
 
   const handleVerifyAdmin = (adminKey) =>
     new Promise((resolve) => {
@@ -238,7 +285,7 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
-    sessionStorage.removeItem(STORAGE_KEY);
+    clearSavedSession();
     setRoom(null);
     setPlayerId(null);
     setCards([]);
